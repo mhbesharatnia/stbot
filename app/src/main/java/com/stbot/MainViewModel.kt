@@ -94,7 +94,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val config = AiConfig(
             baseUrl = prefs.openAiBaseUrl,
-            apiKey = prefs.openAiKey,
+            apiKey = prefs.openAiApiKey,
             model = prefs.openAiModel,
             extraInstructions = prefs.summaryInstructions,
         )

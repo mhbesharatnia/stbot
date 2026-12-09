@@ -7,7 +7,7 @@ import kotlin.math.log10
 import kotlin.math.pow
 
 object Fmt {
-    private val faDigits = '۰'..'۹'
+    private const val faDigits = "۰۱۲۳۴۵۶۷۸۹"
 
     fun fa(s: String): String = buildString(s.length) {
         for (c in s) append(if (c in '0'..'9') faDigits[c - '0'] else c)

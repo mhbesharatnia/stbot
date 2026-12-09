@@ -339,7 +339,7 @@ private fun LimitationsNote() {
 
 @Composable
 private fun RecentRow(item: MediaItem, onClick: () -> Unit) {
-    Card(Modifier.fillMaxWidth(), onClick = onClick) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 if (item.kind == com.stbot.media.MediaKind.VIDEO) Icons.Filled.SettingsInputComponent

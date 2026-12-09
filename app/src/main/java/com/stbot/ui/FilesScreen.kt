@@ -124,7 +124,7 @@ fun FilesScreen(vm: MainViewModel, onOpenItem: (String) -> Unit) {
 
 @Composable
 private fun FileRow(item: MediaItem, onOpen: () -> Unit) {
-    Card(Modifier.fillMaxWidth(), onClick = onOpen) {
+    Card(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 when {
