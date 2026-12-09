@@ -5,13 +5,13 @@
  * on the caller's thread; the thread is pinned to the big cores and tinyasr's
  * worker threads follow (see include/tinyasr.h in the vendored source).
  */
+#define _GNU_SOURCE
+
 #include <jni.h>
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <pthread.h>
-
-#define _GNU_SOURCE
 #include <sched.h>
 
 #include "tinyasr.h"
