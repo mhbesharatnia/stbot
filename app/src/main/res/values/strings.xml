@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ST Bot</string>
+    <string name="recording_channel_name">ضبط صدا</string>
+    <string name="recording_channel_desc">اعلان کنترل ضبط صدا</string>
+    <string name="notification_recording">در حال ضبط…</string>
+    <string name="notification_paused">ضبط متوقف شده</string>
+    <string name="notification_action_pause">توقف موقت</string>
+    <string name="notification_action_resume">ادامه</string>
+    <string name="notification_action_stop">پایان ضبط</string>
+</resources>

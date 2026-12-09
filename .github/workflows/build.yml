@@ -1,0 +1,50 @@
+name: Build native STT + APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'native/**'
+      - 'scripts/build-native.sh'
+      - 'app/**'
+      - '.github/workflows/build.yml'
+
+jobs:
+  native:
+    name: tinyasr JNI libraries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install NDK
+        run: sdkmanager --install "ndk;27.0.11902866" > /dev/null
+
+      - name: Build native libraries
+        run: ./scripts/build-native.sh
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
+
+      - name: Upload jniLibs
+        uses: actions/upload-artifact@v4
+        with:
+          name: jniLibs
+          path: app/src/main/jniLibs/
+
+      - name: Build debug APK
+        run: |
+          ./gradlew :app:assembleDebug --no-daemon -x lint
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: stbot-debug-apk
+          path: app/build/outputs/apk/debug/*.apk

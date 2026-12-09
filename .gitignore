@@ -1,0 +1,14 @@
+*.iml
+.gradle/
+build/
+local.properties
+.idea/
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+app/src/main/jniLibs/*/libtinyasr_jni.so
+*.apk
+*.aab
+*.keystore
+!debug.keystore

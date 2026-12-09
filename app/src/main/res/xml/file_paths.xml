@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="recordings" path="recordings/" />
+    <files-path name="imports" path="imports/" />
+    <files-path name="extracted" path="extracted/" />
+    <files-path name="exports" path="." />
+</paths>

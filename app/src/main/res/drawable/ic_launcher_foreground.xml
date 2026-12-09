@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- microphone -->
+    <group
+        android:scaleX="0.55"
+        android:scaleY="0.55"
+        android:pivotX="54"
+        android:pivotY="54">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M54,26c-7.2,0 -13,5.8 -13,13v20c0,7.2 5.8,13 13,13s13,-5.8 13,-13V39C67,31.8 61.2,26 54,26zM60,59c0,3.3 -2.7,6 -6,6s-6,-2.7 -6,-6V39c0,-3.3 2.7,-6 6,-6s6,2.7 6,6V59z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M78,49c0,-1.9 -1.6,-3.5 -3.5,-3.5S71,47.1 71,49v8c0,9.4 -7.6,17 -17,17s-17,-7.6 -17,-17v-8c0,-1.9 -1.6,-3.5 -3.5,-3.5S30,47.1 30,49v8c0,11.7 8.9,21.4 20.5,22.4V88h-7.1c-1.9,0 -3.5,1.6 -3.5,3.5s1.6,3.5 3.5,3.5h21.2c1.9,0 3.5,-1.6 3.5,-3.5S66.5,88 64.6,88h-7.1V79.4C69.1,78.4 78,68.7 78,57V49z" />
+    </group>
+</vector>
