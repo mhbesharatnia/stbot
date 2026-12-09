@@ -162,12 +162,14 @@ class RecordingEngine(
     }
 
     private fun pollBlock(s: Source): ShortArray? {
-        // Blocking wait for the mic (continuous), short timeout for playback
-        // (may legitimately be silent while nothing plays).
-        val timeout = if (s === micSource) 500L else 5L
-        val b = s.queue.poll(timeout, java.util.concurrent.TimeUnit.MILLISECONDS)
-        if (b != null) return b
-        return null
+        // Blocking wait for the mic (continuous), a medium wait in device-only
+        // mode (playback can legitimately be silent), short otherwise.
+        val timeout = when {
+            s === micSource -> 500L
+            micSource == null -> 250L
+            else -> 5L
+        }
+        return s.queue.poll(timeout, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     private fun softClip(v: Float): Short {
