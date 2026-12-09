@@ -34,12 +34,12 @@ cd "$NATIVE/tinyasr"
 
 for abi in "${ABIS[@]}"; do
     case "$abi" in
-        arm64-v8a) RUST_TARGET=aarch64-linux-android ;;
-        armeabi-v7a) RUST_TARGET=armv7-linux-androideabi ;;
-        x86_64) RUST_TARGET=x86_64-linux-android ;;
+        arm64-v8a) RUST_TARGET=aarch64-linux-android; CLANG_TRIPLE=aarch64-linux-android ;;
+        armeabi-v7a) RUST_TARGET=armv7-linux-androideabi; CLANG_TRIPLE=armv7a-linux-androideabi ;;
+        x86_64) RUST_TARGET=x86_64-linux-android; CLANG_TRIPLE=x86_64-linux-android ;;
         *) echo "unknown abi $abi" >&2; exit 1 ;;
     esac
-    export CARGO_TARGET_"$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')"_LINKER="$TC/bin/${RUST_TARGET}${API}-clang"
+    export CARGO_TARGET_"$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')"_LINKER="$TC/bin/${CLANG_TRIPLE}${API}-clang"
 
     # 32-bit ARM: the NEON SIMD kernels need the neon target feature enabled
     # (mandatory on every armeabi-v7a Android device anyway).
@@ -56,7 +56,7 @@ for abi in "${ABIS[@]}"; do
 
     mkdir -p "$OUT/$abi"
     echo "==> Linking libtinyasr_jni.so ($abi) ..."
-    "$TC/bin/${RUST_TARGET}${API}-clang" \
+    "$TC/bin/${CLANG_TRIPLE}${API}-clang" \
         -shared -O2 -fPIC \
         "$NATIVE/jni/tinyasr_jni.c" \
         -I "$NATIVE/jni/include" \
