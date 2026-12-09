@@ -41,6 +41,14 @@ for abi in "${ABIS[@]}"; do
     esac
     export CARGO_TARGET_"$(echo "$RUST_TARGET" | tr 'a-z-' 'A-Z_')"_LINKER="$TC/bin/${RUST_TARGET}${API}-clang"
 
+    # 32-bit ARM: the NEON SIMD kernels need the neon target feature enabled
+    # (mandatory on every armeabi-v7a Android device anyway).
+    if [ "$abi" = "armeabi-v7a" ]; then
+        export RUSTFLAGS="-C target-feature=+neon"
+    else
+        unset RUSTFLAGS
+    fi
+
     echo "==> Building tinyasr for $RUST_TARGET ..."
     cargo build --release --features c-api --target "$RUST_TARGET"
     STATIC="target/$RUST_TARGET/release/libtinyasr.a"
