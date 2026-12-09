@@ -12,3 +12,4 @@ app/src/main/jniLibs/*/libtinyasr_jni.so
 *.aab
 *.keystore
 !debug.keystore
+native/tinyasr/target/
