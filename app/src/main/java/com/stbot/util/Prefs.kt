@@ -11,7 +11,7 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_BASE_URL, "https://api.openai.com/v1") ?: "https://api.openai.com/v1"
         set(value) = sp.edit().putString(KEY_BASE_URL, value.trim().trimEnd('/')).apply()
 
-    var openAiKey: String
+    var openAiApiKey: String
         get() = sp.getString(KEY_API_KEY, "") ?: ""
         set(value) = sp.edit().putString(KEY_API_KEY, value.trim()).apply()
 

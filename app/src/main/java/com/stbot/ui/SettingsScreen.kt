@@ -164,7 +164,7 @@ fun SettingsScreen(vm: MainViewModel) {
         Row {
             Button(onClick = {
                 vm.prefs.openAiBaseUrl = baseUrl
-                vm.prefs.openAiKey = apiKey
+                vm.prefs.openAiApiKey = apiKey
                 vm.prefs.openAiModel = model
                 vm.prefs.summaryInstructions = instructions
             }) { Text("ذخیره تنظیمات") }

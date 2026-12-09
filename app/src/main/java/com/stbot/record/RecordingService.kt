@@ -85,7 +85,7 @@ class RecordingService : android.app.Service() {
             com.stbot.media.MediaKind.AUDIO
         )
 
-        var projection: android.media.mediaprojection.MediaProjection? = null
+        var projection: android.media.projection.MediaProjection? = null
         if (mode != RecordMode.MIC) {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = try {

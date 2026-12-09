@@ -8,6 +8,7 @@ import com.stbot.util.Resampler16k
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 
 data class SttResult(val lang: String, val text: String, val words: List<SttWord>)
 

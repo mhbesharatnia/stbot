@@ -91,6 +91,8 @@ object AudioExtractor {
     ) {
         val codec = MediaCodec.createDecoderByType(mime)
         var encoder: AacEncoder? = null
+        var encRate = 0
+        var mix = ShortArray(0)
         try {
             val format = extractor.getTrackFormat(trackOf(extractor))
             codec.configure(format, null, null, 0)
@@ -99,7 +101,6 @@ object AudioExtractor {
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
-            var mix = ShortArray(0)
             var lastReport = -1L
             while (!outputDone) {
                 if (!inputDone) {
@@ -138,7 +139,7 @@ object AudioExtractor {
                             val rate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                             val ch = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                             if (encoder == null) {
-                                val encRate = if (rate in intArrayOf(8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000)) rate else 44100
+                                encRate = if (rate in intArrayOf(8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000)) rate else 44100
                                 encoder = AacEncoder(output, encRate)
                                 mix = ShortArray(8192)
                             }
@@ -146,7 +147,7 @@ object AudioExtractor {
                             // Mono mixdown at the encoder rate.
                             var mixLen = 0
                             var i = 0
-                            val step = if (rate == encRate) ch else ch * maxOf(1, Math.round(rate.toDouble() / encRate.toDouble()))
+                            val step = if (rate == encRate) ch else ch * maxOf(1L, Math.round(rate.toDouble() / encRate.toDouble())).toInt()
                             while (i + step <= n) {
                                 if (mixLen == mix.size) {
                                     enc.encode(mix, mixLen)

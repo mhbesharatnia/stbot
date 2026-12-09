@@ -6,7 +6,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
-import android.media.mediaprojection.MediaProjection
+import android.media.projection.MediaProjection
 import android.media.MediaRecorder
 import android.util.Log
 import java.io.File

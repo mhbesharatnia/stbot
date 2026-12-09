@@ -79,7 +79,7 @@ class MediaLibrary(private val context: Context) {
         ?: _items.value.firstOrNull { it.file.nameWithoutExtension == id }
         ?: run { refresh(); _items.value.firstOrNull { it.id == id } }
 
-    private fun loadItem(f: File): MediaItem {
+    fun loadItem(f: File): MediaItem {
         val sidecar = sidecarFile(f)
         val meta: JSONObject = if (sidecar.exists()) {
             try {
@@ -190,7 +190,7 @@ class MediaLibrary(private val context: Context) {
             .put("lang", lang)
             .put("text", text)
             .put("createdAtMs", System.currentTimeMillis())
-            .put("words", JSONArray().apply { words.forEach { add(JSONObject().put("text", it.text).put("start", it.start).put("end", it.end)) } })
+            .put("words", JSONArray().apply { words.forEach { put(JSONObject().put("text", it.text).put("start", it.start).put("end", it.end)) } })
         mutate(item.file) { it.put("transcript", t) }
         // Also export a plain .txt next to the media file for easy access.
         try {
