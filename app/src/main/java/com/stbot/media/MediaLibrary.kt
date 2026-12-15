@@ -68,7 +68,8 @@ class MediaLibrary(private val context: Context) {
         for (dir in listOf(recordingsDir, importsDir, extractedDir)) {
             val files = dir.listFiles() ?: continue
             for (f in files) {
-                if (f.name.endsWith(".json") || f.name.endsWith(".part")) continue
+                val n = f.name.lowercase(Locale.US)
+                if (n.endsWith(".json") || n.endsWith(".part") || n.endsWith(".txt")) continue
                 list += loadItem(f)
             }
         }

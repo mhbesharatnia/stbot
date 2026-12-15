@@ -3,6 +3,7 @@ package com.stbot.media
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.util.Log
 import java.io.File
 import java.nio.ByteBuffer
 import kotlin.math.min
@@ -14,6 +15,8 @@ import kotlin.math.min
  * that is rare in practice).
  */
 object AudioDecoder {
+
+    private const val TAG = "AudioDecoder"
 
     fun interface PcmSink {
         fun onPcm(pcm: ShortArray, count: Int, sampleRate: Int, channels: Int)
@@ -38,6 +41,8 @@ object AudioDecoder {
     fun decode(file: File, sink: PcmSink, onProgress: (Float) -> Unit = {}) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
+        var outBlocks = 0
+        var outShorts = 0L
         try {
             extractor.setDataSource(file.path)
             val trackIndex = selectAudioTrack(extractor)
@@ -46,6 +51,7 @@ object AudioDecoder {
             val format = extractor.getTrackFormat(trackIndex)
             val mime = format.getString(MediaFormat.KEY_MIME)!!
             val durationUs = format.getLong(MediaFormat.KEY_DURATION, 0L)
+            Log.i(TAG, "decoding ${file.name}: mime=$mime rate=${format.getInteger(MediaFormat.KEY_SAMPLE_RATE, 0)} ch=${format.getInteger(MediaFormat.KEY_CHANNEL_COUNT, 0)} dur=${durationUs / 1000}ms")
 
             if (mime == MediaFormat.MIMETYPE_AUDIO_RAW || mime == "audio/g711-alaw" || mime == "audio/g711-mlaw") {
                 decodeRaw(extractor, format, sink, onProgress, durationUs)
@@ -99,6 +105,8 @@ object AudioDecoder {
                             val of = codec.outputFormat
                             val rate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                             val ch = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                            outBlocks++
+                            outShorts += nShorts
                             sink.onPcm(pcm, nShorts, rate, ch)
                         }
                         codec.releaseOutputBuffer(outIdx, false)
@@ -107,6 +115,7 @@ object AudioDecoder {
                 }
             }
             onProgress(1f)
+            Log.i(TAG, "decode done: blocks=$outBlocks shorts=$outShorts")
         } finally {
             try {
                 codec?.stop()

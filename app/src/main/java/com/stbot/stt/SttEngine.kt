@@ -16,8 +16,9 @@ data class SttProgress(val phase: String, val fraction: Float, val partialText: 
 
 /**
  * Orchestrates a transcription job: decode the media file to 16 kHz mono
- * float PCM, feed it to tinyasr in ~30 s segments (full-context beam search
- * per segment), and merge the word lists with global time offsets.
+ * float PCM and feed it to tinyasr in ~30 s segments (full-context beam
+ * search per segment). Segments are transcribed as soon as they are decoded,
+ * so memory stays bounded no matter how long the file is.
  */
 class SttEngine(private val modelManager: ModelManager) {
 
@@ -32,7 +33,7 @@ class SttEngine(private val modelManager: ModelManager) {
             else -> modelManager.packs.firstOrNull { modelManager.isDownloaded(it) }
                 ?: throw IllegalStateException("هیچ بسته زبانی دانلود نشده است")
         }
-        val langCode = lang?.code // null = let the recognizer use all pack languages
+        val langCode = lang?.code
 
         val recognizer = modelManager.recognizerFile(pack)
         if (!recognizer.exists()) throw IllegalStateException("مدل زبانی «${pack.display}» دانلود نشده است")
@@ -61,54 +62,60 @@ class SttEngine(private val modelManager: ModelManager) {
         onProgress: (SttProgress) -> Unit,
     ): SttResult {
         val segmentSamples = SEGMENT_SECONDS * 16000
-        val segments = mutableListOf<FloatArray>()
-        var current = FloatArrayList(segmentSamples + 16384)
+        val current = FloatArrayList(segmentSamples + 16384)
+        val words = mutableListOf<SttWord>()
         var resampler: Resampler16k? = null
         var totalSamples = 0L
+        var detectedLang: String? = null
+        var segmentsDone = 0
+        // Estimate the number of segments from the probed duration for the
+        // progress bar; not exact for VFR files but close enough.
+        val estSegments = if (item.durationMs > 0)
+            ((item.durationMs / 1000.0) / SEGMENT_SECONDS).toInt().coerceAtLeast(1) else 1
 
-        // Decode: 60% of progress; transcription: 40%.
-        AudioDecoder.decode(item.file, { pcm, count, rate, channels ->
-            if (resampler == null || resampler!!.srcRate != rate || resampler!!.channels != channels) {
-                resampler = Resampler16k(rate, channels)
-            }
-            val out = resampler!!.process(pcm, count)
-            if (out.isNotEmpty()) {
-                current.addAll(out)
-                totalSamples += out.size
-                while (current.size() >= segmentSamples) {
-                    segments.add(current.takeArray(segmentSamples))
+        fun flushSegment() {
+            val seg = current.takeArray(segmentSamples)
+            if (seg.isEmpty()) return
+            val offsetSec = segmentsDone * SEGMENT_SECONDS.toDouble()
+            val json = TinyAsrNative.nativeTranscribeFile(handle, seg, seg.size, langCode, BEAM)
+                ?: throw IllegalStateException("خطای موتور تشخیص گفتار: ${TinyAsrNative.nativeError()}")
+            Log.i(TAG, "seg#$segmentsDone (${seg.size} samples, first=${seg.take(4)}) json=${json.take(400)}")
+            parseWords(json, offsetSec, words)
+            if (detectedLang == null) detectedLang = JSONObject(json).optString("lang").ifBlank { null }
+            segmentsDone++
+            val frac = (segmentsDone.toFloat() / (estSegments + 1)).coerceAtMost(0.99f)
+            onProgress(SttProgress("تبدیل به متن", frac, wordsToText(words)))
+        }
+
+        AudioDecoder.decode(
+            item.file,
+            sink = { pcm, count, rate, channels ->
+                if (resampler == null || resampler!!.srcRate != rate || resampler!!.channels != channels) {
+                    resampler = Resampler16k(rate, channels)
                 }
-                val decodedFraction = if (item.durationMs > 0)
-                    (totalSamples.toFloat() / 16000f / (item.durationMs / 1000f)).coerceIn(0f, 1f) else 0.5f
-                onProgress(
-                    SttProgress(
-                        "آماده‌سازی صدا",
-                        decodedFraction * DECODE_WEIGHT,
-                        segments.joinToString("") { seg -> "" }.ifEmpty { null }
-                    )
-                )
+                val out = resampler!!.process(pcm, count)
+                if (out.isNotEmpty()) {
+                    current.addAll(out)
+                    totalSamples += out.size
+                    while (current.size() >= segmentSamples) flushSegment()
+                }
+            },
+            onProgress = { p ->
+                // Decode is interleaved with transcription now; report a
+                // blended value.
+                onProgress(SttProgress("آماده‌سازی صدا", p * 0.3f))
             }
-        }) { }
+        )
 
         val tail = resampler?.finish()
         if (tail != null && tail.isNotEmpty()) {
             current.addAll(tail)
             totalSamples += tail.size
         }
-        if (current.size() > 0) segments.add(current.toArray())
+        while (current.size() > 0) flushSegment()
+        if (words.isEmpty()) Log.w(TAG, "no words produced (totalSamples=$totalSamples, segments=$segmentsDone)")
 
-        val words = mutableListOf<SttWord>()
-        var detectedLang: String? = null
-        for ((i, seg) in segments.withIndex()) {
-            val offsetSec = i * SEGMENT_SECONDS.toDouble()
-            val json = TinyAsrNative.nativeTranscribeFile(handle, seg, seg.size, langCode, BEAM)
-                ?: throw IllegalStateException("خطای موتور تشخیص گفتار: ${TinyAsrNative.nativeError()}")
-            parseWords(json, offsetSec, words)
-            detectedLang = detectedLang ?: JSONObject(json).optString("lang").ifBlank { null }
-            val frac = DECODE_WEIGHT + (i + 1).toFloat() / segments.size * (1f - DECODE_WEIGHT)
-            onProgress(SttProgress("تبدیل به متن", frac.coerceIn(0f, 1f), wordsToText(words)))
-        }
-
+        onProgress(SttProgress("تبدیل به متن", 1f))
         return SttResult(
             lang = detectedLang ?: langCode ?: "?",
             text = wordsToText(words),
@@ -120,7 +127,6 @@ class SttEngine(private val modelManager: ModelManager) {
         private const val TAG = "SttEngine"
         private const val SEGMENT_SECONDS = 30
         private const val BEAM = 4
-        private const val DECODE_WEIGHT = 0.6f
 
         fun wordsToText(words: List<SttWord>): String = buildString {
             var pendingSpace = false
@@ -142,13 +148,22 @@ class SttEngine(private val modelManager: ModelManager) {
                 val obj = JSONObject(json)
                 val arr = obj.optJSONArray("words") ?: return
                 for (i in 0 until arr.length()) {
-                    val w = arr.getJSONObject(i)
-                    val text = w.optString("text")
-                    out.add(SttWord(text, w.optDouble("start") + offsetSec, w.optDouble("end") + offsetSec))
+                    val el = arr.opt(i)
+                    if (el is org.json.JSONArray) {
+                        // Nested shape: element is itself an array of words.
+                        for (j in 0 until el.length()) addWord(el.getJSONObject(j), offsetSec, out)
+                    } else if (el is JSONObject) {
+                        addWord(el, offsetSec, out)
+                    }
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "parse words failed", t)
             }
+        }
+
+        private fun addWord(w: JSONObject, offsetSec: Double, out: MutableList<SttWord>) {
+            val text = w.optString("text")
+            out.add(SttWord(text, w.optDouble("start") + offsetSec, w.optDouble("end") + offsetSec))
         }
     }
 
@@ -165,13 +180,13 @@ class SttEngine(private val modelManager: ModelManager) {
         fun size(): Int = size
 
         fun takeArray(n: Int): FloatArray {
-            val out = data.copyOf(n)
-            System.arraycopy(data, n, data, 0, size - n)
-            size -= n
+            val take = minOf(n, size)
+            if (take <= 0) return FloatArray(0)
+            val out = data.copyOf(take)
+            System.arraycopy(data, take, data, 0, size - take)
+            size -= take
             return out
         }
-
-        fun toArray(): FloatArray = data.copyOf(size)
 
         private fun ensure(need: Int) {
             if (need > data.size) {

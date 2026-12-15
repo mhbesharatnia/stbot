@@ -132,7 +132,9 @@ Java_com_stbot_stt_TinyAsrNative_nativeTranscribeFile(JNIEnv *env, jobject thiz,
         return NULL;
     }
 
-    /* Collect all pieces, then emit {"lang": "...", "words": [ ... ]}. */
+    /* Collect all pieces, then emit {"lang": "...", "words": [ ... ]}.
+     * Each piece from tinyasr_file_next is itself a JSON array of words:
+     * strip its outer brackets so the word objects splice into our array. */
     size_t cap = 4096, len = 0;
     char *json = malloc(cap);
     if (json == NULL) {
@@ -146,7 +148,9 @@ Java_com_stbot_stt_TinyAsrNative_nativeTranscribeFile(JNIEnv *env, jobject thiz,
         const char *piece = tinyasr_file_next(f);
         if (piece == NULL) break;
         size_t plen = strlen(piece);
-        while (len + plen + 64 > cap) {
+        if (plen < 2 || piece[0] != '[' || piece[plen - 1] != ']') continue;
+        size_t inner = plen - 2; /* without '[' and ']' */
+        while (len + inner + 96 > cap) {
             cap *= 2;
             char *grown = realloc(json, cap);
             if (grown == NULL) { free(json); json = NULL; break; }
@@ -156,8 +160,8 @@ Java_com_stbot_stt_TinyAsrNative_nativeTranscribeFile(JNIEnv *env, jobject thiz,
         if (len > strlen("{\"words\":[")) {
             len += (size_t) snprintf(json + len, cap - len, ",");
         }
-        memcpy(json + len, piece, plen);
-        len += plen;
+        memcpy(json + len, piece + 1, inner);
+        len += inner;
     }
     const char *lang_after = tinyasr_file_lang(f);
     jstring result = NULL;
