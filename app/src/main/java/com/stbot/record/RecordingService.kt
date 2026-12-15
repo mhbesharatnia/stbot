@@ -7,12 +7,15 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.stbot.MainActivity
 import com.stbot.R
 import com.stbot.StBotApp
 import com.stbot.media.MediaLibrary
 import com.stbot.media.RecordSource
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +38,9 @@ class RecordingService : android.app.Service() {
 
     private var engine: RecordingEngine? = null
     private var notifThread: Thread? = null
+    private val serviceScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate
+    )
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -85,6 +91,28 @@ class RecordingService : android.app.Service() {
             com.stbot.media.MediaKind.AUDIO
         )
 
+        // Live transcription: stream the recorded audio through tinyasr's
+        // session API and auto-save the transcript when recording ends.
+        val prefs = com.stbot.util.Prefs(this)
+        val liveLang = com.stbot.stt.SttLanguage.byCode(prefs.defaultSttLang)
+        val transcriber = com.stbot.stt.LiveTranscriber(
+            com.stbot.stt.ModelManager(this),
+            liveLang,
+            onFinalResult = { result ->
+                try {
+                    val mm = MediaLibrary(applicationContext)
+                    mm.setTranscript(mm.loadItem(outFile), result.lang, result.text, result.words)
+                    Log.i(TAG, "live transcript saved (${result.text.length} chars)")
+                } catch (t: Throwable) {
+                    Log.w(TAG, "saving live transcript failed", t)
+                }
+            }
+        )
+        transcriber.start()
+        serviceScope.launch {
+            transcriber.liveText.collect { _liveText.value = it }
+        }
+
         var projection: android.media.projection.MediaProjection? = null
         if (mode != RecordMode.MIC) {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -115,8 +143,10 @@ class RecordingService : android.app.Service() {
                 val cur = _state.value as? RecState.Recording ?: return@RecordingEngine
                 _state.value = cur.copy(amplitude = amp)
             },
+            onPcm16k = { pcm, n, rate, ch -> transcriber.feed(pcm, n, rate, ch) },
             onFinished = { result ->
                 stopNotifLoop()
+                transcriber.finish() // worker saves the transcript when done
                 result
                     .onSuccess { file ->
                         val mm = MediaLibrary(this)
@@ -209,6 +239,8 @@ class RecordingService : android.app.Service() {
         engine?.stop()
         engine = null
         stopNotifLoop()
+        serviceScope.cancel()
+        _liveText.value = ""
         if (_state.value is RecState.Recording) _state.value = RecState.Idle
         super.onDestroy()
     }
@@ -223,6 +255,10 @@ class RecordingService : android.app.Service() {
         const val ACTION_RESUME = "com.stbot.RESUME"
         const val ACTION_STOP = "com.stbot.STOP"
         const val NOTIF_ID = 11
+        private const val TAG = "RecordingService"
+
+        private val _liveText = MutableStateFlow("")
+        val liveText: StateFlow<String> = _liveText.asStateFlow()
 
         private val _state = MutableStateFlow<RecState>(RecState.Idle)
         val state: StateFlow<RecState> = _state.asStateFlow()

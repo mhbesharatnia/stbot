@@ -13,3 +13,5 @@ app/src/main/jniLibs/*/libtinyasr_jni.so
 *.keystore
 !debug.keystore
 native/tinyasr/target/
+
+.kotlin/

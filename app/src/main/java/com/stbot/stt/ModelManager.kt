@@ -15,7 +15,14 @@ enum class SttLanguage(val code: String, val display: String, val packId: String
     ENGLISH("en", "انگلیسی", "fa_en"),
     ARABIC("ar", "عربی", "ar"),
     TURKISH("tr", "ترکی استانبولی", "tr_az"),
-    AZERI("az", "ترکی آذربایجانی", "tr_az");
+    AZERI("az", "ترکی آذربایجانی", "tr_az"),
+    /**
+     * Persian + Arabic in one recording (e.g. religious lectures that mix
+     * Quran recitation with Persian speech). tinyasr has no fa+ar pack, so
+     * the engine loads the dedicated fa and ar models and transcribes every
+     * segment with both, keeping the result with better speech coverage.
+     */
+    FA_AR_MIXED("fa+ar", "فارسی + عربی (قاطی)", "fa_ar");
 
     companion object {
         fun byCode(code: String): SttLanguage? = entries.firstOrNull { it.code == code }
@@ -45,9 +52,22 @@ class ModelManager(private val context: Context) {
 
     val packs = listOf(
         ModelPack("fa_en", "فارسی + انگلیسی", listOf(SttLanguage.PERSIAN, SttLanguage.ENGLISH), "en-fa.tzf.gz"),
-        ModelPack("ar", "عربی", listOf(SttLanguage.ARABIC), "ar.tzf.gz"),
+        ModelPack("fa", "فارسی (مدل اختصاصی، دقیق‌تر)", listOf(SttLanguage.PERSIAN, SttLanguage.FA_AR_MIXED), "fa.tzf.gz"),
+        ModelPack("ar", "عربی", listOf(SttLanguage.ARABIC, SttLanguage.FA_AR_MIXED), "ar.tzf.gz"),
         ModelPack("tr_az", "ترکی استانبولی + ترکی آذربایجانی", listOf(SttLanguage.TURKISH, SttLanguage.AZERI), "tr-az.tzf.gz"),
     )
+
+    /** The pseudo pack behind the Persian+Arabic mixed mode: the dedicated fa and ar models. */
+    fun mixedPacks(): List<ModelPack> = listOf(
+        packById("fa")!!,
+        packById("ar")!!,
+    )
+
+    fun isMixedDownloaded(): Boolean = mixedPacks().all { isDownloaded(it) }
+
+    suspend fun downloadMixed() {
+        mixedPacks().forEach { if (!isDownloaded(it)) download(it) }
+    }
 
     private val _statuses = MutableStateFlow(packs.associate { it.id to PackStatus(it, PackStatus.STATE_MISSING, 0f) })
     val statuses: StateFlow<Map<String, PackStatus>> = _statuses

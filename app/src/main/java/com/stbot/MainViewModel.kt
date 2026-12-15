@@ -178,6 +178,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun mixedReady(): Boolean = models.isMixedDownloaded()
+
+    fun downloadMixed(onDone: (Result<Unit>) -> Unit) {
+        viewModelScope.launch {
+            try {
+                models.downloadMixed()
+                onDone(Result.success(Unit))
+            } catch (t: Throwable) {
+                onDone(Result.failure(t))
+            }
+        }
+    }
+
     fun deletePack(packId: String) {
         models.packById(packId)?.let { models.delete(it) }
     }

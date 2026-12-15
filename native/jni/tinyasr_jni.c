@@ -180,3 +180,46 @@ Java_com_stbot_stt_TinyAsrNative_nativeTranscribeFile(JNIEnv *env, jobject thiz,
     (*env)->ReleaseFloatArrayElements(env, pcm, samples, JNI_ABORT);
     return result;
 }
+
+/* ---- live streaming sessions (tinyasr_session_*) ---- */
+
+JNIEXPORT jlong JNICALL
+Java_com_stbot_stt_TinyAsrNative_nativeSessionNew(JNIEnv *env, jobject thiz, jlong handle,
+                                                  jstring langs, jstring startLang, jint beam,
+                                                  jint lowCpu) {
+    set_err(NULL);
+    if (handle == 0) { set_err("no models loaded"); return 0; }
+    const char *lang_c = langs ? (*env)->GetStringUTFChars(env, langs, NULL) : NULL;
+    const char *start_c = startLang ? (*env)->GetStringUTFChars(env, startLang, NULL) : NULL;
+    tinyasr_session *s = tinyasr_session_new((const tinyasr_models *) (intptr_t) handle,
+                                             lang_c, start_c, NULL,
+                                             (uint32_t) (beam > 0 ? beam : 4),
+                                             (int) lowCpu);
+    if (lang_c != NULL) (*env)->ReleaseStringUTFChars(env, langs, lang_c);
+    if (start_c != NULL) (*env)->ReleaseStringUTFChars(env, startLang, start_c);
+    if (s == NULL) set_err("tinyasr_session_new failed");
+    return (jlong) (intptr_t) s;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_stbot_stt_TinyAsrNative_nativeSessionPush(JNIEnv *env, jobject thiz, jlong session,
+                                                   jfloatArray pcm, jint length) {
+    if (session == 0 || pcm == NULL || length <= 0) return NULL;
+    jfloat *samples = (*env)->GetFloatArrayElements(env, pcm, NULL);
+    const char *events = tinyasr_session_push((tinyasr_session *) (intptr_t) session,
+                                              (const float *) samples, (size_t) length);
+    (*env)->ReleaseFloatArrayElements(env, pcm, samples, JNI_ABORT);
+    return events ? (*env)->NewStringUTF(env, events) : NULL;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_stbot_stt_TinyAsrNative_nativeSessionFinish(JNIEnv *env, jobject thiz, jlong session) {
+    if (session == 0) return NULL;
+    const char *events = tinyasr_session_finish((tinyasr_session *) (intptr_t) session);
+    return events ? (*env)->NewStringUTF(env, events) : NULL;
+}
+
+JNIEXPORT void JNICALL
+Java_com_stbot_stt_TinyAsrNative_nativeSessionFree(JNIEnv *env, jobject thiz, jlong session) {
+    if (session != 0) tinyasr_session_free((tinyasr_session *) (intptr_t) session);
+}

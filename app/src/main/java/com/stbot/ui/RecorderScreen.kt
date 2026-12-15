@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SettingsInputComponent
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -252,10 +255,11 @@ private fun ModeCard(selected: RecordMode, onSelect: (RecordMode) -> Unit) {
 @Composable
 private fun RecordInProgress(rec: RecState.Recording) {
     val context = LocalContext.current
+    val liveText by RecordingService.liveText.collectAsState()
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         Spacer(Modifier.height(8.dp))
         Text(
-            Fmt.duration(rec.elapsedMs.let { _ -> recElapsedSafe(rec) }),
+            Fmt.duration(recElapsedSafe(rec)),
             style = MaterialTheme.typography.displayMedium,
             fontWeight = FontWeight.Bold
         )
@@ -294,6 +298,40 @@ private fun RecordInProgress(rec: RecState.Recording) {
         if (rec.paused) {
             Spacer(Modifier.height(12.dp))
             Text("متوقف — برای ادامه دکمه «ادامه» را بزنید", color = MaterialTheme.colorScheme.tertiary)
+        }
+        if (liveText.isNotBlank()) {
+            Spacer(Modifier.height(16.dp))
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.30f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Filled.Subtitles, null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.size(6.dp))
+                        Text(
+                            "متن زنده",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    SelectionContainer {
+                        Text(
+                            liveText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -101,6 +101,44 @@ object ImportExport {
         }
     }
 
+    fun buildMarkdown(
+        title: String,
+        dateStr: String,
+        durationStr: String,
+        langDisplay: String?,
+        transcript: String?,
+        summary: String?,
+        summaryModel: String?,
+    ): String = buildString {
+        append("# ").appendLine(title)
+        appendLine()
+        append("**تاریخ:** ").append(dateStr)
+        if (durationStr.isNotBlank()) {
+            append(" | **مدت:** ").append(durationStr)
+        }
+        appendLine()
+        if (!langDisplay.isNullOrBlank()) {
+            append("**زبان گفتار:** ").append(langDisplay).appendLine()
+        }
+        appendLine()
+        if (!transcript.isNullOrBlank()) {
+            appendLine("## پیاده‌سازی متن")
+            appendLine()
+            appendLine(transcript)
+            appendLine()
+        }
+        if (!summary.isNullOrBlank()) {
+            appendLine("## خلاصه")
+            appendLine()
+            if (!summaryModel.isNullOrBlank()) {
+                append("_مدل: ").append(summaryModel).appendLine("_")
+                appendLine()
+            }
+            appendLine(summary)
+            appendLine()
+        }
+    }
+
     fun writeTextToDownloads(context: Context, name: String, text: String): Uri? {
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {

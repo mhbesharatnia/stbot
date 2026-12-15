@@ -25,6 +25,7 @@ class RecordingEngine(
     private val mode: RecordMode,
     private val projection: MediaProjection?,
     private val onAmplitude: (Float) -> Unit,
+    private val onPcm16k: ((ShortArray, Int, Int, Int) -> Unit)?,
     private val onFinished: (Result<File>) -> Unit,
 ) {
     private val paused = AtomicBoolean(false)
@@ -135,6 +136,9 @@ class RecordingEngine(
                 encoder.encode(mix, n)
                 mixedSamples += n
                 recordedMs = mixedSamples * 1000L / SAMPLE_RATE
+
+                // Live transcription tap: same audio that gets encoded.
+                onPcm16k?.invoke(mix, n, SAMPLE_RATE, 1)
 
                 // Amplitude meter, throttled to ~10 Hz.
                 if (ampLen + n <= ampBuf.size) {

@@ -40,6 +40,17 @@ object TinyAsrNative {
      */
     external fun nativeTranscribeFile(handle: Long, pcm: FloatArray, length: Int, langs: String?, beam: Int): String?
 
+    /** Opens a live streaming session on loaded models. 0 on failure. */
+    external fun nativeSessionNew(handle: Long, langs: String?, startLang: String?, beam: Int, lowCpu: Int): Long
+
+    /** Feeds PCM to the session; returns the JSON events emitted this call (or null). */
+    external fun nativeSessionPush(session: Long, pcm: FloatArray, length: Int): String?
+
+    /** Closes the session; returns the final JSON events (or null). */
+    external fun nativeSessionFinish(session: Long): String?
+
+    external fun nativeSessionFree(session: Long)
+
     fun load(recognizerFile: File, vadFile: File, paraFile: File?): Long {
         val asr = recognizerFile.readBytes()
         val vad = vadFile.readBytes()

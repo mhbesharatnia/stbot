@@ -27,6 +27,9 @@ class SttEngine(private val modelManager: ModelManager) {
         lang: SttLanguage?,
         onProgress: (SttProgress) -> Unit,
     ): SttResult = withContext(Dispatchers.IO) {
+        if (lang == SttLanguage.FA_AR_MIXED) {
+            return@withContext transcribeMixed(item, onProgress)
+        }
         val pack = when {
             lang != null -> modelManager.packById(lang.packId)
                 ?: throw IllegalArgumentException("بسته زبانی پیدا نشد")
@@ -39,11 +42,7 @@ class SttEngine(private val modelManager: ModelManager) {
         if (!recognizer.exists()) throw IllegalStateException("مدل زبانی «${pack.display}» دانلود نشده است")
 
         onProgress(SttProgress("بارگذاری مدل", 0f))
-        val handle = TinyAsrNative.load(
-            recognizer,
-            File(modelManager.modelsDir, "silero_vad.onnx"),
-            File(modelManager.modelsDir, "tinypar.tpar").takeIf { it.exists() }
-        )
+        val handle = loadModels(recognizer)
         if (handle == 0L) {
             throw IllegalStateException("بارگذاری مدل ناموفق بود: ${TinyAsrNative.nativeError()}")
         }
@@ -53,6 +52,117 @@ class SttEngine(private val modelManager: ModelManager) {
         } finally {
             TinyAsrNative.nativeUnload(handle)
         }
+    }
+
+    private fun loadModels(recognizer: File): Long = TinyAsrNative.load(
+        recognizer,
+        File(modelManager.modelsDir, "silero_vad.onnx"),
+        File(modelManager.modelsDir, "tinypar.tpar").takeIf { it.exists() }
+    )
+
+    /**
+     * Persian + Arabic mixed: transcribe every segment with both the fa and
+     * ar models and keep whichever covers the speech better. tinyasr itself
+     * uses the same "surest wins" idea for the languages inside one pack.
+     */
+    private suspend fun transcribeMixed(
+        item: MediaItem,
+        onProgress: (SttProgress) -> Unit,
+    ): SttResult = withContext(Dispatchers.IO) {
+        val (faPack, arPack) = modelManager.mixedPacks()
+        val faFile = modelManager.recognizerFile(faPack)
+        val arFile = modelManager.recognizerFile(arPack)
+        if (!faFile.exists() || !arFile.exists()) {
+            throw IllegalStateException("مدل‌های «فارسی» و «عربی» باید دانلود شده باشند")
+        }
+        onProgress(SttProgress("بارگذاری مدل‌ها (فارسی + عربی)", 0f))
+        val faHandle = loadModels(faFile)
+        if (faHandle == 0L) throw IllegalStateException("بارگذاری مدل فارسی ناموفق بود: ${TinyAsrNative.nativeError()}")
+        val arHandle = loadModels(arFile)
+        if (arHandle == 0L) {
+            TinyAsrNative.nativeUnload(faHandle)
+            throw IllegalStateException("بارگذاری مدل عربی ناموفق بود: ${TinyAsrNative.nativeError()}")
+        }
+
+        try {
+            val segmentSamples = SEGMENT_SECONDS * 16000
+            val current = FloatArrayList(segmentSamples + 16384)
+            val words = mutableListOf<SttWord>()
+            var resampler: Resampler16k? = null
+            var segmentsDone = 0
+            var faSegments = 0
+            var arSegments = 0
+            val estSegments = if (item.durationMs > 0)
+                ((item.durationMs / 1000.0) / SEGMENT_SECONDS).toInt().coerceAtLeast(1) else 1
+
+            fun flushMixedSegment() {
+                val seg = current.takeArray(segmentSamples)
+                if (seg.isEmpty()) return
+                val offsetSec = segmentsDone * SEGMENT_SECONDS.toDouble()
+                val faJson = TinyAsrNative.nativeTranscribeFile(faHandle, seg, seg.size, "fa", BEAM)
+                    ?: throw IllegalStateException("خطای موتور (فارسی): ${TinyAsrNative.nativeError()}")
+                val arJson = TinyAsrNative.nativeTranscribeFile(arHandle, seg, seg.size, "ar", BEAM)
+                    ?: throw IllegalStateException("خطای موتور (عربی): ${TinyAsrNative.nativeError()}")
+                val faSeg = parseWordsToNewList(faJson, offsetSec)
+                val arSeg = parseWordsToNewList(arJson, offsetSec)
+                val faCoverage = coverage(faSeg, seg.size / 16000.0)
+                val arCoverage = coverage(arSeg, seg.size / 16000.0)
+                if (faCoverage >= arCoverage) {
+                    words.addAll(faSeg)
+                    if (faSeg.isNotEmpty()) faSegments++
+                } else {
+                    words.addAll(arSeg)
+                    if (arSeg.isNotEmpty()) arSegments++
+                }
+                segmentsDone++
+                val frac = (segmentsDone.toFloat() / (estSegments + 1)).coerceAtMost(0.99f)
+                onProgress(SttProgress("تبدیل به متن (فارسی + عربی)", frac, wordsToText(words)))
+            }
+
+            AudioDecoder.decode(
+                item.file,
+                sink = { pcm, count, rate, channels ->
+                    if (resampler == null || resampler!!.srcRate != rate || resampler!!.channels != channels) {
+                        resampler = Resampler16k(rate, channels)
+                    }
+                    val out = resampler!!.process(pcm, count)
+                    if (out.isNotEmpty()) {
+                        current.addAll(out)
+                        while (current.size() >= segmentSamples) flushMixedSegment()
+                    }
+                },
+                onProgress = { p ->
+                    onProgress(SttProgress("آماده‌سازی صدا", p * 0.3f))
+                }
+            )
+            val tail = resampler?.finish()
+            if (tail != null && tail.isNotEmpty()) current.addAll(tail)
+            while (current.size() > 0) flushMixedSegment()
+
+            Log.i(TAG, "mixed done: segments=$segmentsDone fa=$faSegments ar=$arSegments")
+            val lang = when {
+                faSegments > 0 && arSegments == 0 -> "fa"
+                arSegments > 0 && faSegments == 0 -> "ar"
+                else -> "fa+ar"
+            }
+            onProgress(SttProgress("تبدیل به متن", 1f))
+            SttResult(lang = lang, text = wordsToText(words), words = words)
+        } finally {
+            TinyAsrNative.nativeUnload(faHandle)
+            TinyAsrNative.nativeUnload(arHandle)
+        }
+    }
+
+    private fun coverage(words: List<SttWord>, segmentSec: Double): Double {
+        if (words.isEmpty()) return 0.0
+        val spoken = words.sumOf { w -> (w.end - w.start).coerceAtLeast(0.0) }.coerceAtMost(segmentSec)
+        return spoken / segmentSec
+    }
+
+    private fun parseWordsToNewList(json: String, offsetSec: Double): List<SttWord> {
+        val out = mutableListOf<SttWord>()
+        parseWords(json, offsetSec, out)
+        return out
     }
 
     private fun transcribeFile(

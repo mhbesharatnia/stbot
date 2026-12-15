@@ -11,12 +11,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
@@ -204,6 +206,32 @@ fun ItemScreen(vm: MainViewModel, itemId: String, onBack: () -> Unit) {
                     Text("ذخیره")
                 }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val md = ImportExport.buildMarkdown(
+                            title = item.title,
+                            dateStr = Fmt.date(item.createdAtMs),
+                            durationStr = if (item.durationMs > 0) Fmt.duration(item.durationMs) else "",
+                            langDisplay = item.transcript?.let {
+                                SttLanguage.byCode(it.lang)?.display ?: it.lang
+                            },
+                            transcript = item.transcript?.text,
+                            summary = item.summary?.text,
+                            summaryModel = item.summary?.model,
+                        )
+                        val uri = ImportExport.writeTextToDownloads(
+                            context, "${item.title}.md", md
+                        )
+                        toast = if (uri != null) "فایل Markdown در Downloads/STBot ذخیره شد" else "ذخیره ممکن نشد"
+                    },
+                    enabled = item.transcript != null || item.summary != null
+                ) {
+                    Icon(Icons.Filled.Description, null)
+                    Spacer(Modifier.size(6.dp))
+                    Text("ذخیره Markdown")
+                }
+            }
 
             if (job.running) {
                 Spacer(Modifier.height(16.dp))
@@ -221,14 +249,24 @@ fun ItemScreen(vm: MainViewModel, itemId: String, onBack: () -> Unit) {
                             progress = { job.progress },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        job.partial?.let {
-                            Spacer(Modifier.height(8.dp))
+                        job.partial?.let { partial ->
+                            Spacer(Modifier.height(10.dp))
                             Text(
-                                it.take(400) + if (it.length > 400) "…" else "",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3
+                                "متن تا اینجا",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
                             )
+                            Spacer(Modifier.height(4.dp))
+                            SelectionContainer {
+                                Text(
+                                    partial,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier
+                                        .heightIn(max = 260.dp)
+                                        .verticalScroll(rememberScrollState())
+                                )
+                            }
                         }
                     }
                 }
@@ -311,24 +349,42 @@ fun ItemScreen(vm: MainViewModel, itemId: String, onBack: () -> Unit) {
     if (showLangDialog) {
         LanguagePickerDialog(
             packStatuses = packStatuses,
+            mixedReady = vm.mixedReady(),
             defaultLang = vm.defaultLanguage(),
             onDismiss = { showLangDialog = false },
             onPick = { lang ->
                 showLangDialog = false
-                val packStatus = packStatuses[lang.packId]
-                if (packStatus != null && !packStatus.downloaded && !packStatus.downloading) {
-                    vm.downloadPack(lang.packId) { result ->
-                        result.onSuccess {
-                            toast = "مدل دانلود شد؛ تبدیل شروع می‌شود"
-                            vm.library.find(itemId)?.let { vm.transcribe(it, lang) }
-                        }.onFailure {
-                            toast = "دانلود مدل ناموفق بود: ${it.message}"
+                val currentItem = item!!
+                if (lang == SttLanguage.FA_AR_MIXED) {
+                    if (!vm.mixedReady()) {
+                        toast = "دانلود مدل‌های فارسی و عربی…"
+                        vm.downloadMixed { result ->
+                            result.onSuccess {
+                                toast = "مدل‌ها آماده شد؛ تبدیل شروع می‌شود"
+                                vm.library.find(itemId)?.let { vm.transcribe(it, lang) }
+                            }.onFailure {
+                                toast = "دانلود مدل ناموفق بود: ${it.message}"
+                            }
                         }
+                    } else {
+                        vm.transcribe(currentItem, lang)
                     }
-                } else if (packStatus?.downloading == true) {
-                    toast = "مدل در حال دانلود است…"
                 } else {
-                    vm.transcribe(item!!, lang)
+                    val packStatus = packStatuses[lang.packId]
+                    if (packStatus != null && !packStatus.downloaded && !packStatus.downloading) {
+                        vm.downloadPack(lang.packId) { result ->
+                            result.onSuccess {
+                                toast = "مدل دانلود شد؛ تبدیل شروع می‌شود"
+                                vm.library.find(itemId)?.let { vm.transcribe(it, lang) }
+                            }.onFailure {
+                                toast = "دانلود مدل ناموفق بود: ${it.message}"
+                            }
+                        }
+                    } else if (packStatus?.downloading == true) {
+                        toast = "مدل در حال دانلود است…"
+                    } else {
+                        vm.transcribe(currentItem, lang)
+                    }
                 }
             }
         )
@@ -372,6 +428,7 @@ fun ItemScreen(vm: MainViewModel, itemId: String, onBack: () -> Unit) {
 @Composable
 fun LanguagePickerDialog(
     packStatuses: Map<String, PackStatus>,
+    mixedReady: Boolean,
     defaultLang: SttLanguage?,
     onDismiss: () -> Unit,
     onPick: (SttLanguage) -> Unit,
@@ -383,8 +440,10 @@ fun LanguagePickerDialog(
         text = {
             Column {
                 SttLanguage.entries.forEach { lang ->
-                    val status = packStatuses[lang.packId]
-                    val needsDownload = status == null || !status.downloaded
+                    val needsDownload = when (lang) {
+                        SttLanguage.FA_AR_MIXED -> !mixedReady
+                        else -> packStatuses[lang.packId]?.let { !it.downloaded } ?: true
+                    }
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -394,7 +453,8 @@ fun LanguagePickerDialog(
                             Text(lang.display, fontWeight = FontWeight.Medium)
                             if (needsDownload) {
                                 Text(
-                                    "نیاز به دانلود مدل (~۳۰ مگابایت)",
+                                    if (lang == SttLanguage.FA_AR_MIXED) "نیاز به دانلود دو مدل (~۶۵ مگابایت)"
+                                    else "نیاز به دانلود مدل (~۳۰ مگابایت)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.tertiary
                                 )
