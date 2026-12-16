@@ -113,6 +113,9 @@ class RecordingService : android.app.Service() {
         serviceScope.launch {
             transcriber.liveText.collect { _liveText.value = it }
         }
+        serviceScope.launch {
+            transcriber.status.collect { _liveStatus.value = it }
+        }
 
         var projection: android.media.projection.MediaProjection? = null
         if (mode != RecordMode.MIC) {
@@ -307,6 +310,9 @@ class RecordingService : android.app.Service() {
 
         private val _liveText = MutableStateFlow("")
         val liveText: StateFlow<String> = _liveText.asStateFlow()
+
+        private val _liveStatus = MutableStateFlow("")
+        val liveStatus: StateFlow<String> = _liveStatus.asStateFlow()
 
         private val _state = MutableStateFlow<RecState>(RecState.Idle)
         val state: StateFlow<RecState> = _state.asStateFlow()

@@ -40,6 +40,9 @@ class LiveTranscriber(
     private val _liveText = MutableStateFlow("")
     val liveText: StateFlow<String> = _liveText.asStateFlow()
 
+    private val _status = MutableStateFlow("")
+    val status: StateFlow<String> = _status.asStateFlow()
+
     private val scope = CoroutineScope(Dispatchers.Default)
     private val channel = Channel<Block>(capacity = 240) // ~2 min backlog max, then newest drops
     private val started = AtomicBoolean(false)
@@ -68,12 +71,16 @@ class LiveTranscriber(
         worker = scope.launch {
             try {
                 val pack = pack ?: run {
-                    Log.w(TAG, "no downloaded pack; live transcription disabled")
+                    val msg = "بسته زبانی دانلود نشده"
+                    Log.e(TAG, "live disabled: $msg")
+                    _status.value = "غیرفعال: $msg"
                     return@launch
                 }
                 val recognizer = modelManager.recognizerFile(pack)
                 if (!recognizer.exists()) {
-                    Log.w(TAG, "pack ${pack.id} missing; live transcription disabled")
+                    val msg = "فایل مدل ${pack.display} موجود نیست"
+                    Log.e(TAG, "live disabled: $msg")
+                    _status.value = "غیرفعال: $msg"
                     return@launch
                 }
                 modelHandle = TinyAsrNative.load(
@@ -82,19 +89,25 @@ class LiveTranscriber(
                     File(modelManager.modelsDir, "tinypar.tpar").takeIf { it.exists() }
                 )
                 if (modelHandle == 0L) {
-                    Log.w(TAG, "model load failed: ${TinyAsrNative.nativeError()}")
+                    val msg = "بارگذاری مدل ناموفق: ${TinyAsrNative.nativeError()}"
+                    Log.e(TAG, "live disabled: $msg")
+                    _status.value = "غیرفعال: $msg"
                     return@launch
                 }
                 session = TinyAsrNative.nativeSessionNew(modelHandle, langCode, null, SESSION_BEAM, 0)
                 if (session == 0L) {
-                    Log.w(TAG, "session failed: ${TinyAsrNative.nativeError()}")
+                    val msg = "سشن ساخته نشد: ${TinyAsrNative.nativeError()}"
+                    Log.e(TAG, "live disabled: $msg")
+                    _status.value = "غیرفعال: $msg"
                     return@launch
                 }
                 Log.i(TAG, "live session ready (pack=${pack.id}, lang=${langCode ?: "auto"})")
+                _status.value = "آماده"
                 pushLoop()
             } catch (t: Throwable) {
                 if (stopping.get()) return@launch
-                Log.w(TAG, "live transcriber crashed", t)
+                Log.e(TAG, "live transcriber crashed", t)
+                _status.value = "خطا: ${t.message}"
             }
         }
     }

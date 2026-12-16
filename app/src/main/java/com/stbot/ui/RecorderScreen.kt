@@ -332,6 +332,16 @@ private fun RecordInProgress(rec: RecState.Recording) {
                     }
                 }
             }
+        } else {
+            val liveStatus by RecordingService.liveStatus.collectAsState()
+            if (liveStatus.isNotBlank() && liveStatus != "آماده") {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "متن زنده: $liveStatus",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
+            }
         }
     }
 }
