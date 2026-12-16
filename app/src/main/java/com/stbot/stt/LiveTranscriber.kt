@@ -15,7 +15,6 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -54,15 +53,14 @@ class LiveTranscriber(
     private var modelHandle: Long = 0
 
     private var resampler: Resampler16k? = null
-    private val pending = ArrayDeque<FloatArray>()
-    private var pendingLen = 0
+    private val pending16k = FloatArrayList(16384)
 
     private val committed = mutableListOf<SttWord>()
 
     @Volatile
     private var lastLang: String? = null
 
-    private class Block(val pcm: FloatArray)
+    private class Block(val pcm: ShortArray, val sampleRate: Int, val channels: Int)
 
     /** Starts loading models and the streaming session. Non-blocking. */
     fun start() {
@@ -101,36 +99,12 @@ class LiveTranscriber(
         }
     }
 
-    /** Called from the recording engine thread with interleaved PCM16 blocks. */
+    /** Called from the recording engine thread — only a non-blocking enqueue. */
     fun feed(pcm: ShortArray, count: Int, sampleRate: Int, channels: Int) {
         if (!started.get() || stopping.get() || count <= 0) return
-        if (resampler == null || resampler!!.srcRate != sampleRate || resampler!!.channels != channels) {
-            resampler = Resampler16k(sampleRate, channels)
-        }
-        val floats = resampler!!.process(pcm, count)
-        if (floats.isNotEmpty()) {
-            pending.addLast(floats)
-            pendingLen += floats.size
-        }
-        while (pendingLen >= PUSH_SAMPLES) {
-            val block = FloatArray(PUSH_SAMPLES)
-            var filled = 0
-            while (filled < PUSH_SAMPLES) {
-                val head = pending.peekFirst()!!
-                val take = minOf(head.size, PUSH_SAMPLES - filled)
-                System.arraycopy(head, 0, block, filled, take)
-                filled += take
-                pendingLen -= take
-                if (take == head.size) pending.pollFirst()
-                else {
-                    pending.removeFirst()
-                    pending.addFirst(head.copyOfRange(take, head.size))
-                }
-            }
-            val queued = channel.trySend(Block(block))
-            if (queued.isFailure) {
-                Log.w(TAG, "live queue full; dropping a block")
-            }
+        val queued = channel.trySend(Block(pcm, sampleRate, channels))
+        if (queued.isFailure) {
+            Log.w(TAG, "live queue full; dropping a block")
         }
     }
 
@@ -138,14 +112,14 @@ class LiveTranscriber(
         while (kotlin.coroutines.coroutineContext.isActive) {
             val block = channel.receive()
             if (block.pcm.isEmpty()) break // sentinel: drain + finish
-            handleEvents(TinyAsrNative.nativeSessionPush(session, block.pcm, block.pcm.size))
+            ingest(block)
         }
         // Drain the backlog so the finish pass sees all audio, then finish.
         var drained = 0
         while (drained < 5000) {
             val b = channel.tryReceive().getOrNull() ?: break
             if (b.pcm.isEmpty()) break
-            handleEvents(TinyAsrNative.nativeSessionPush(session, b.pcm, b.pcm.size))
+            ingest(b)
             drained++
         }
         val events = TinyAsrNative.nativeSessionFinish(session)
@@ -160,6 +134,20 @@ class LiveTranscriber(
         release()
     }
 
+    /** Resamples one block to 16 kHz mono and pushes full 0.5 s chunks to the session. */
+    private fun ingest(block: Block) {
+        if (session == 0L) return
+        if (resampler == null || resampler!!.srcRate != block.sampleRate || resampler!!.channels != block.channels) {
+            resampler = Resampler16k(block.sampleRate, block.channels)
+        }
+        val out = resampler!!.process(block.pcm, block.pcm.size)
+        pending16k.addAll(out)
+        while (pending16k.size() >= PUSH_SAMPLES) {
+            val chunk = pending16k.takeArray(PUSH_SAMPLES)
+            handleEvents(TinyAsrNative.nativeSessionPush(session, chunk, chunk.size))
+        }
+    }
+
     /** Signals the worker to drain, finish the session and deliver the result. */
     fun finish() {
         if (!started.get()) {
@@ -167,7 +155,7 @@ class LiveTranscriber(
             return
         }
         stopping.set(true)
-        channel.trySend(Block(FloatArray(0))) // sentinel
+        channel.trySend(Block(ShortArray(0), 48000, 1)) // sentinel
         // The worker processes the sentinel after everything queued before it.
     }
 
@@ -234,6 +222,32 @@ class LiveTranscriber(
     }
 
     data class TranscriptResult(val lang: String, val text: String, val words: List<SttWord>)
+
+    private class FloatArrayList(cap: Int) {
+        private var data = FloatArray(cap.coerceAtLeast(64))
+        private var size = 0
+
+        fun addAll(a: FloatArray) {
+            if (size + a.size > data.size) {
+                var cap = data.size
+                while (cap < size + a.size) cap *= 2
+                data = data.copyOf(cap)
+            }
+            System.arraycopy(a, 0, data, size, a.size)
+            size += a.size
+        }
+
+        fun size(): Int = size
+
+        fun takeArray(n: Int): FloatArray {
+            val take = minOf(n, size)
+            if (take <= 0) return FloatArray(0)
+            val out = data.copyOf(take)
+            System.arraycopy(data, take, data, 0, size - take)
+            size -= take
+            return out
+        }
+    }
 
     companion object {
         private const val TAG = "LiveTranscriber"

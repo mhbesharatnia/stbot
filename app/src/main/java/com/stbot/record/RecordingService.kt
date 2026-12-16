@@ -75,6 +75,7 @@ class RecordingService : android.app.Service() {
         startInForeground(mode)
 
         if (mode != RecordMode.MIC && (projectionData == null || resultCode == 0)) {
+            Log.e(TAG, "device recording: projection result missing")
             _state.value = RecState.Error("مجوز ضبط صدای دستگاه دریافت نشد")
             stopSelf()
             return
@@ -127,6 +128,7 @@ class RecordingService : android.app.Service() {
                 )
                 p
             } catch (t: Throwable) {
+                Log.e(TAG, "device recording: projection failed", t)
                 _state.value = RecState.Error("اجازه ضبط صدای دستگاه نامعتبر شد: ${t.message}")
                 stopSelf()
                 return
@@ -154,7 +156,17 @@ class RecordingService : android.app.Service() {
                         mm.refresh()
                     }
                     .onFailure { t ->
+                        Log.e(TAG, "recording failed", t)
                         _state.value = RecState.Error(t.message ?: "خطای ضبط")
+                        // A failed startup leaves an empty file behind; clean it up.
+                        try {
+                            if (outFile.exists() && outFile.length() == 0L) {
+                                outFile.delete()
+                                File(outFile.path + ".json").delete()
+                                MediaLibrary(this).refresh()
+                            }
+                        } catch (_: Exception) {
+                        }
                     }
                 engine = null
                 if (_state.value is RecState.Recording) _state.value = RecState.Idle
@@ -184,14 +196,24 @@ class RecordingService : android.app.Service() {
 
     private fun startNotifLoop() {
         notifThread = Thread {
+            // Robustness: any crash here kills the whole process (the app
+            // "jumps out"), so the loop swallows everything and exits cleanly.
             while (engine != null && !Thread.currentThread().isInterrupted) {
-                Thread.sleep(500)
-                val cur = _state.value as? RecState.Recording ?: continue
-                val elapsed = engine?.recordedMs ?: 0L
-                _state.value = cur.copy(elapsedMs = elapsed)
-                val mode = cur.mode
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-                nm.notify(NOTIF_ID, buildNotification(mode, cur.paused, elapsed))
+                try {
+                    Thread.sleep(500)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                try {
+                    val cur = _state.value as? RecState.Recording ?: continue
+                    val elapsed = engine?.recordedMs ?: 0L
+                    _state.value = cur.copy(elapsedMs = elapsed)
+                    val mode = cur.mode
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                    nm.notify(NOTIF_ID, buildNotification(mode, cur.paused, elapsed))
+                } catch (t: Throwable) {
+                    Log.w(TAG, "notif update failed", t)
+                }
             }
         }.apply { start() }
     }

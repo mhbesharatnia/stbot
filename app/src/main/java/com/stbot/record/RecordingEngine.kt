@@ -35,11 +35,17 @@ class RecordingEngine(
         private const val TAG = "RecordingEngine"
         private const val SAMPLE_RATE = 48000
         private const val CHUNK = 2048 // samples per producer block
-        private const val MIC_GAIN = 0.55f
-        private const val DEVICE_GAIN = 0.85f
+        private const val MIC_GAIN = 1.0f
+        private const val DEVICE_GAIN = 0.7f
     }
 
-    private class Source(val record: AudioRecord, val gain: Float, val queue: ArrayBlockingQueue<ShortArray>)
+    private class Source(
+        val record: AudioRecord,
+        val gain: Float,
+        val queue: ArrayBlockingQueue<ShortArray>,
+        val sampleRate: Int,
+        val channels: Int,
+    )
 
     private var micSource: Source? = null
     private var deviceSource: Source? = null
@@ -75,16 +81,28 @@ class RecordingEngine(
 
             val readers = listOfNotNull(micSource, deviceSource).map { src ->
                 Thread({
-                    val buf = ShortArray(CHUNK)
+                    val buf = ShortArray(CHUNK * src.channels)
                     while (!stopping.get()) {
                         val n = try {
-                            src.record.read(buf, 0, CHUNK)
+                            src.record.read(buf, 0, CHUNK * src.channels)
                         } catch (e: Exception) {
                             Log.w(TAG, "source read failed: ${e.message}")
                             break
                         }
                         if (n > 0 && !paused.get()) {
-                            val copy = buf.copyOf(n)
+                            // Downmix interleaved multi-channel to mono before queueing.
+                            val copy: ShortArray = if (src.channels > 1 && n >= src.channels) {
+                                val frames = n / src.channels
+                                ShortArray(frames).also { mono ->
+                                    for (f in 0 until frames) {
+                                        var acc = 0
+                                        for (c in 0 until src.channels) acc += buf[f * src.channels + c]
+                                        mono[f] = (acc / src.channels).toShort()
+                                    }
+                                }
+                            } else {
+                                buf.copyOf(n)
+                            }
                             while (!stopping.get()) {
                                 if (src.queue.offer(copy, 100, java.util.concurrent.TimeUnit.MILLISECONDS)) break
                             }
@@ -186,18 +204,18 @@ class RecordingEngine(
         val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minBuf <= 0) throw IllegalStateException("میکروفون در دسترس نیست")
         val record = AudioRecord(
-            MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
-            maxOf(minBuf, CHUNK * 4 * 2)
+            maxOf(minBuf, 65536)
         )
         if (record.state != AudioRecord.STATE_INITIALIZED) {
             record.release()
             throw IllegalStateException("میکروفون آماده نشد (شاید در اختیار برنامه دیگری است)")
         }
         record.startRecording()
-        return Source(record, MIC_GAIN, ArrayBlockingQueue(32))
+        return Source(record, MIC_GAIN, ArrayBlockingQueue(32), SAMPLE_RATE, 1)
     }
 
     @SuppressLint("MissingPermission")
@@ -208,23 +226,42 @@ class RecordingEngine(
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
             .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
             .build()
-        val format = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setSampleRate(SAMPLE_RATE)
-            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-            .build()
-        val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val record = AudioRecord.Builder()
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(maxOf(minBuf, CHUNK * 4 * 2))
-            .setAudioPlaybackCaptureConfig(config)
-            .build()
-        if (record.state != AudioRecord.STATE_INITIALIZED) {
+        // Some devices (e.g. several Xiaomi builds) refuse mono playback
+        // capture; try mono first, then stereo. Both run at 48 kHz so every
+        // source shares one sample rate.
+        val candidates = listOf(
+            Pair(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO),
+            Pair(SAMPLE_RATE, AudioFormat.CHANNEL_IN_STEREO),
+        )
+        var lastError: Exception? = null
+        for ((rate, mask) in candidates) {
+            val label = if (mask == AudioFormat.CHANNEL_IN_MONO) "48kHz mono" else "48kHz stereo"
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(rate)
+                .setChannelMask(mask)
+                .build()
+            val minBuf = AudioRecord.getMinBufferSize(rate, mask, AudioFormat.ENCODING_PCM_16BIT)
+            if (minBuf <= 0) {
+                lastError = IllegalStateException("minBufferSize=$minBuf for $label")
+                Log.w(TAG, "device capture: $label unusable ($lastError)")
+                continue
+            }
+            val record = AudioRecord.Builder()
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(maxOf(minBuf, CHUNK * mask.countOneBits() * 4 * 2))
+                .setAudioPlaybackCaptureConfig(config)
+                .build()
+            if (record.state == AudioRecord.STATE_INITIALIZED) {
+                Log.i(TAG, "device capture initialized: $label")
+                record.startRecording()
+                return Source(record, DEVICE_GAIN, ArrayBlockingQueue(64), rate, mask.countOneBits())
+            }
+            lastError = IllegalStateException("init failed for $label (state=${record.state})")
+            Log.w(TAG, "device capture: $lastError")
             record.release()
-            throw IllegalStateException("ضبط صدای دستگاه روی این دستگاه ممکن نیست")
         }
-        record.startRecording()
-        return Source(record, DEVICE_GAIN, ArrayBlockingQueue(64))
+        throw IllegalStateException("ضبط صدای دستگاه روی این گوشی راه نیفتاد: ${lastError?.message}")
     }
 
     private fun releaseProjection() {
