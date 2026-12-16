@@ -50,6 +50,7 @@ class RecordingEngine(
     private var micSource: Source? = null
     private var deviceSource: Source? = null
     private var thread: Thread? = null
+    private var debugPcm: java.io.FileOutputStream? = null
 
     @Volatile
     var recordedMs: Long = 0
@@ -134,26 +135,40 @@ class RecordingEngine(
                     micBlock != null && devBlock != null -> {
                         val len = maxOf(micBlock.size, devBlock.size)
                         for (i in 0 until len) {
-                            val m = if (i < micBlock.size) micBlock[i] * MIC_GAIN else 0f
-                            val d = if (i < devBlock.size) devBlock[i] * DEVICE_GAIN else 0f
+                            // Normalize shorts to [-1, 1] BEFORE mixing/limiting;
+                            // comparing raw short values against 1.0 clamps
+                            // every sample to the rails (square-wave noise).
+                            val m = if (i < micBlock.size) micBlock[i] / 32768f * MIC_GAIN else 0f
+                            val d = if (i < devBlock.size) devBlock[i] / 32768f * DEVICE_GAIN else 0f
                             mix[i] = softClip(m + d)
                         }
                         len
                     }
                     micBlock != null -> {
                         val len = micBlock.size
-                        for (i in 0 until len) mix[i] = softClip(micBlock[i] * MIC_GAIN)
+                        for (i in 0 until len) mix[i] = softClip(micBlock[i] / 32768f * MIC_GAIN)
                         len
                     }
                     else -> {
                         val len = devBlock!!.size
-                        for (i in 0 until len) mix[i] = softClip(devBlock[i] * DEVICE_GAIN)
+                        for (i in 0 until len) mix[i] = softClip(devBlock[i] / 32768f * DEVICE_GAIN)
                         len
                     }
                 }
                 encoder.encode(mix, n)
                 mixedSamples += n
                 recordedMs = mixedSamples * 1000L / SAMPLE_RATE
+
+                // DEBUG: dump raw pre-encode PCM to compare with the encoded file.
+                if (debugPcm != null) {
+                    try {
+                        val bb = java.nio.ByteBuffer.allocate(n * 2)
+                        bb.order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                        for (i in 0 until n) bb.putShort(mix[i])
+                        debugPcm!!.write(bb.array(), 0, n * 2)
+                    } catch (_: Exception) {
+                    }
+                }
 
                 // Live transcription tap: same audio that gets encoded.
                 onPcm16k?.invoke(mix, n, SAMPLE_RATE, 1)

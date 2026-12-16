@@ -119,6 +119,18 @@ class RecordingService : android.app.Service() {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = try {
                 val p = mpm.getMediaProjection(resultCode, projectionData!!)
+                // Android 14+: a callback must be registered BEFORE capture
+                // starts (createVirtualDisplay), to release resources when the
+                // projection is revoked.
+                p.registerCallback(
+                    object : android.media.projection.MediaProjection.Callback() {
+                        override fun onStop() {
+                            Log.i(TAG, "media projection revoked by system; stopping recording")
+                            engine?.stop()
+                        }
+                    },
+                    android.os.Handler(android.os.Looper.getMainLooper())
+                )
                 // Keep the projection alive with a minimal virtual display; some
                 // devices invalidate the token without one.
                 p.createVirtualDisplay(
@@ -126,6 +138,20 @@ class RecordingService : android.app.Service() {
                     android.view.Display.FLAG_PRIVATE or android.view.Display.FLAG_PRESENTATION,
                     null, null, null
                 )
+                // Android 14 quirk (seen on MIUI): the MEDIA_PROJECTION type
+                // passed to the first startForeground() is dropped while the
+                // projection token is not yet started, and the system then
+                // kills the projection ("FGS has no types"). Re-assert the
+                // typed foreground state now that the token is live.
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val types = when (mode) {
+                        RecordMode.DEVICE -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                        RecordMode.BOTH -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                        RecordMode.MIC -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    }
+                    startForeground(NOTIF_ID, buildNotification(mode, paused = false, elapsedMs = 0), types)
+                }
                 p
             } catch (t: Throwable) {
                 Log.e(TAG, "device recording: projection failed", t)

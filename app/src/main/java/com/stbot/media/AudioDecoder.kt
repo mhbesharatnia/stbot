@@ -100,6 +100,9 @@ object AudioDecoder {
                         if (info.size > 0) {
                             val nShorts = info.size / 2
                             val pcm = ShortArray(nShorts)
+                            // Decoded PCM16 is native (little-endian) byte order;
+                            // read it explicitly so the shorts are never swapped.
+                            buf.order(java.nio.ByteOrder.LITTLE_ENDIAN)
                             buf.position(info.offset)
                             buf.asShortBuffer().get(pcm, 0, nShorts)
                             val of = codec.outputFormat

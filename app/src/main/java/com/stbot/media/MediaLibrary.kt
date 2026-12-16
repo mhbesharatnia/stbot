@@ -63,13 +63,18 @@ class MediaLibrary(private val context: Context) {
         listeners.forEach { it(item) }
     }
 
+    private val mediaExtensions = setOf(
+        "m4a", "mp3", "mp4", "wav", "ogg", "oga", "opus", "mka", "flac",
+        "aac", "3gp", "amr", "webm", "mkv", "mov", "avi",
+    )
+
     fun refresh() {
         val list = mutableListOf<MediaItem>()
         for (dir in listOf(recordingsDir, importsDir, extractedDir)) {
             val files = dir.listFiles() ?: continue
             for (f in files) {
                 val n = f.name.lowercase(Locale.US)
-                if (n.endsWith(".json") || n.endsWith(".part") || n.endsWith(".txt")) continue
+                if (n.substringAfterLast('.', "") !in mediaExtensions) continue
                 list += loadItem(f)
             }
         }

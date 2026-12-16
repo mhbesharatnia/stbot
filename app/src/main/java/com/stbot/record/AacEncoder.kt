@@ -41,8 +41,11 @@ class AacEncoder(output: File, private val sampleRate: Int = 48000, bitrate: Int
             val inIdx = codec.dequeueInputBuffer(10_000)
             if (inIdx >= 0) {
                 val buf: ByteBuffer = codec.getInputBuffer(inIdx)!!
-                val chunk = minOf(count - offset, buf.remaining() / 2)
+                // MediaCodec PCM16 is native byte order (little-endian on ARM);
+                // the framework-provided buffer is not guaranteed to be ordered.
+                buf.order(java.nio.ByteOrder.LITTLE_ENDIAN)
                 buf.clear()
+                val chunk = minOf(count - offset, buf.remaining() / 2)
                 for (i in 0 until chunk) {
                     buf.putShort(pcm[offset + i])
                 }
